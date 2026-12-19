@@ -11,7 +11,7 @@ A native iOS app that shows, on one screen, how much of each AI provider's quota
 |---|---|---|
 | **Claude (subscription)** | "This week" % used + reset, model-specific weekly limit (e.g. Fable) % + reset | claude.ai → Settings → Usage |
 | **Claude (API)** | Organization credits, Spend this month, Token volume | platform.claude.com → Dashboard |
-| **Mistral** | Included monthly allowances: API usage and Vibe Code usage (used / limit in €, reset) | admin.mistral.ai → Subscription |
+| **Mistral** | Included monthly allowances: API usage and Vibe usage (% used since 2026-12-19, previously used / limit in €; reset) | admin.mistral.ai → Subscription |
 | **OpenRouter** | Credit balance, total usage, per-key limits | openrouter.ai → Credits |
 
 Non-goals for v1: OpenAI (dropped), sending prompts or chatting, team administration, Android, and a web app.
@@ -219,12 +219,12 @@ One adapter per row group in §2.1. Each adapter decodes into private DTOs, then
 
 | Metric | How it is read |
 |---|---|
-| Included API usage (used, limit, reset) | admin.mistral.ai Subscription page, rendered in a hidden page. In `document.body.innerText`, find the "Included API usage" heading, then take the next two currency amounts (used, limit) and the "Resets …" line, stopping at the next heading |
-| Included Vibe Code usage | Same, under the "Included Vibe Code usage" heading |
+| Included API usage (% used, reset) | admin.mistral.ai Subscription page, rendered in a hidden page. A block-scoped script reads the "% used" line, the progress-bar percent and the "Resets in …" line (older layout: the two currency amounts used / limit). Last-resort fallback in `document.body.innerText`: after the "Included API usage" heading, the "% used" line or the next two currency amounts, and the "Resets in …" line, stopping at the next heading |
+| Included Vibe usage | Same, under the "Included Vibe usage" heading (formerly "Vibe Code", then "Vibe & Studio"); row titled "Vibe" |
 
 - The page URL is a guess (`/organization/subscription`). If the allowances don't show up there within about 3 seconds, the app follows the console's "Subscription" navigation link once.
 - If the page redirects to another host (Mistral's login), the card shows "Sign in to admin.mistral.ai".
-- Amounts are kept as displayed (e.g. "€0.1 / €25.5"), and parsed into numbers only to draw the bar. Both "1,234.5" and "25,5" formats are handled.
+- Since 2026-12-19 the page shows only a percentage ("<1% used", "4% used"); see §10.2. When amounts are present (older layout) they are kept as displayed (e.g. "€0.1 / €25.5"), and parsed into numbers only to draw the bar. Both "1,234.5" and "25,5" formats are handled.
 - Files: `ai-usage/Mistral/` (models, parser, service, card). Shared web helpers are in `ai-usage/Web/WebPageTools.swift`.
 
 **Open questions for Mistral:**
@@ -264,3 +264,13 @@ Mistral renamed "Included Vibe Code usage" to **"Included Vibe & Studio usage"**
 - The row is titled "Vibe & Studio". The JSON key stays `vibeCode`, so cached data still decodes.
 - If the page changes again, rerun the agent prompt and paste its report.
 
+### 10.2 Mistral switched allowances to percent only (2026-12-19)
+
+The allowance blocks no longer show € amounts, only a whole-percent line and the bar. The old block climb required a currency symbol, so the script returned '' and the card was empty.
+
+- Page text per block: heading ("Included API usage", "Included Vibe usage"), description, "<1% used" / "4% used" (its own `span`), "Resets in 12 days". The block is 2 levels above the heading `span` and contains no €/$/£. Other € amounts (spending cap €0, plan €14.99, taxes €3, total €17.99) are elsewhere on the page.
+- The bar (`[role="progressbar"] > div`, `translateX(-99.794%)` → 0.206%) is the only precise value; there is no `aria-valuenow`.
+- Script: climbs until the block has a "Resets in" line and either a currency amount or a line matching `/^(<\s*)?\d+(\.\d+)?\s*%\s*used$/i`; returns `percentText` next to `used`/`limit` (now null), `reset` and `barPercent`.
+- Model: `used`/`limit` are optional and `percentText` was added; older cached JSON still decodes. `percentUsed` takes amounts first, then the bar, then the number in `percentText` ("<N%" counts as N / 2, so "<1%" → 0.5).
+- Parser: an allowance is kept if it has both amounts, a percent text or a bar percent. The text fallback also captures the "% used" line and ignores amounts after it.
+- Card: shows "used / limit" when amounts exist, otherwise the bar percent (one decimal below 10%: "0.2%", "4.3%"; whole numbers above), else the page text without " used" ("<1%"). The Vibe row is titled "Vibe" (JSON key still `vibeCode`).

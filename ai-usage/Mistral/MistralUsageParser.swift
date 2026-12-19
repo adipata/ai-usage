@@ -2,11 +2,12 @@ import Foundation
 
 /// Parses the included monthly allowances from admin.mistral.ai → Subscription.
 enum MistralUsageParser {
-    /// Row title for the `vibeCode` allowance, matching the page's "Included Vibe & Studio usage".
-    static let vibeTitle = "Vibe & Studio"
+    /// Row title for the `vibeCode` allowance, matching the page's "Included Vibe usage"
+    /// (Dec 2026; was "Included Vibe & Studio usage"). The property keeps its old name so cached data loads.
+    static let vibeTitle = "Vibe"
 
     /// Allowance headings, matched by pattern because Mistral renames them
-    /// ("Included Vibe Code usage" → "Included Vibe & Studio usage", Nov 2026).
+    /// ("Included Vibe Code usage" → "Included Vibe & Studio usage", Nov 2026 → "Included Vibe usage", Dec 2026).
     /// Same rules as the script: short, starts with "Included", ends with "usage".
     nonisolated static func isAPIHeading(_ line: String) -> Bool {
         line.count <= 60 && line.range(of: #"^Included\s+API\b.*\busage$"#,
@@ -27,6 +28,7 @@ enum MistralUsageParser {
         struct Block: Decodable {
             let used: String?
             let limit: String?
+            var percentText: String? = nil
             let reset: String?
             let barPercent: Double?
         }
@@ -45,8 +47,12 @@ enum MistralUsageParser {
         )
     }
 
+    /// An allowance needs something to show: both amounts (old layout), a "N% used" line or a bar percent.
     private static func allowance(from block: ScriptOutput.Block, title: String, now: Date) -> Allowance? {
-        guard let used = block.used, let limit = block.limit else { return nil }
+        let hasAmounts = block.used != nil && block.limit != nil
+        guard hasAmounts || block.percentText != nil || block.barPercent != nil else { return nil }
+        let used = hasAmounts ? block.used : nil
+        let limit = hasAmounts ? block.limit : nil
         // "Resets in 24 days" → "in 24 days"
         let resetText = block.reset.map { text in
             text.lowercased().hasPrefix("resets ") ? String(text.dropFirst("resets ".count)) : text
@@ -55,8 +61,9 @@ enum MistralUsageParser {
             title: title,
             used: used,
             limit: limit,
-            usedValue: number(from: used),
-            limitValue: number(from: limit),
+            usedValue: used.flatMap(number(from:)),
+            limitValue: limit.flatMap(number(from:)),
+            percentText: block.percentText,
             resetText: resetText,
             resetsAt: checkedReset(pageText: resetText, now: now),
             barPercent: block.barPercent
@@ -92,7 +99,8 @@ enum MistralUsageParser {
     // MARK: Page text (last-resort fallback)
 
     /// Used only when the script returns nothing. Scans `document.body.innerText`:
-    /// the heading, then the next two currency amounts and the "Resets in …" line.
+    /// the heading, then the next two currency amounts (old layout) or the "N% used" line
+    /// (since 19 Dec 2026) and the "Resets in …" line, stopping at the next heading.
     static func usage(fromPageText text: String, now: Date = .now) -> MistralUsage {
         let lines = text
             .components(separatedBy: .newlines)
@@ -108,6 +116,7 @@ enum MistralUsageParser {
         guard let start = lines.firstIndex(where: isHeading) else { return nil }
 
         var amounts: [String] = []
+        var percentText: String?
         var reset: String?
         for line in lines[(start + 1)...].prefix(10) {
             let lowered = line.lowercased()
@@ -115,14 +124,27 @@ enum MistralUsageParser {
             // Only "Resets in …" is the countdown; the description also says "Resets on the first day…".
             if lowered.hasPrefix("resets in ") {
                 reset = line
-                if amounts.count >= 2 { break }
+                if amounts.count >= 2 || percentText != nil { break }
                 continue
             }
-            amounts.append(contentsOf: self.amounts(in: line))
+            if percentText == nil, isPercentUsed(line) {
+                percentText = line
+                continue
+            }
+            // The percent-only layout has no amounts, so any after the "% used" line belong to
+            // another section (spending cap, plan price) and are ignored.
+            if percentText == nil { amounts.append(contentsOf: self.amounts(in: line)) }
         }
-        guard amounts.count >= 2 else { return nil }
-        return allowance(from: .init(used: amounts[0], limit: amounts[1], reset: reset, barPercent: nil),
+        let hasAmounts = amounts.count >= 2
+        guard hasAmounts || percentText != nil else { return nil }
+        return allowance(from: .init(used: hasAmounts ? amounts[0] : nil, limit: hasAmounts ? amounts[1] : nil,
+                                     percentText: percentText, reset: reset, barPercent: nil),
                          title: title, now: now)
+    }
+
+    /// A whole line like "4% used", "<1% used" or "12.5 % used" (same pattern as the script).
+    nonisolated static func isPercentUsed(_ line: String) -> Bool {
+        line.range(of: #"^(<\s*)?\d+(\.\d+)?\s*%\s*used$"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// Currency amounts in a line, e.g. "€0.1", "25,50 €", "$1,234.5".

@@ -4,6 +4,8 @@
 
 ---
 
+> **Update 2026-12-19:** the page no longer shows € amounts in the allowance blocks, only "<1% used" / "4% used", the progress bar and "Resets in N days", and the Vibe heading is now "Included Vibe usage". The app's current script (in `ai-usage/Mistral/MistralScripts.swift`) accepts both layouts and returns `{ used, limit, percentText, reset, barPercent }` per block. When rerunning this prompt, start from that script rather than the historical one below, and don't treat missing € amounts as the failure.
+
 ## Your role
 
 You are analysing the live admin.mistral.ai Subscription page for an iOS app called "AI Usage". The app reads this page in a hidden web view and shows the two included monthly allowances on a dashboard card. As of 23 Nov 2026 the app still reads the **API** allowance but no longer finds the **Vibe Code** allowance. Your job is to find out what changed in the page and to hand back a corrected extraction script that you have tested on the live page.
@@ -92,7 +94,7 @@ Also find out whether the allowance itself changed, not just the markup. Was it 
    - Check the navigation for related links (`a[href]` containing "vibe", "code", "usage", "billing", "limits") and look at those pages read-only.
    - Check the Network panel to see whether the data now arrives as JSON (tRPC, `/api/…`, RSC payloads with `RSC: 1`). If so, record the request path and method, and the parts of the response shape that carry used, limit and reset. **Do not record cookies, auth headers, tokens, IDs or emails.**
 5. Write a corrected script that meets these requirements:
-   - Same return contract: `JSON.stringify({ api, vibeCode })`, each `{ used, limit, reset, barPercent }` or `null`, and `''` while not ready.
+   - Same return contract: `JSON.stringify({ api, vibeCode })`, each `{ used, limit, percentText, reset, barPercent }` or `null` (`used`/`limit` null when the page shows only a percentage), and `''` while not ready.
    - Still finds the API allowance.
    - Still reads only inside each allowance's own block, so the plan price or pay-as-you-go amounts can't leak in.
    - Tolerant of the most likely next change, e.g. matching headings by `/^Included .*vibe/i` instead of exact text, and allowing the extra element types you observed.
@@ -115,4 +117,4 @@ A short report in Markdown with these sections:
 
 - Don't include the full page HTML, or any `outerHTML` longer than one short element.
 - Don't include emails, names, organization or workspace IDs, invoice numbers, payment details, cookies, tokens or request headers.
-- Euro amounts for the two allowances are fine, because the app shows them anyway.
+- Euro amounts or percentages for the two allowances are fine, because the app shows them anyway.

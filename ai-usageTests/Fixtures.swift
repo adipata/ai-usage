@@ -109,6 +109,43 @@ enum Fixtures {
     {"api":null,"vibeCode":{"used":"€4.02","limit":"€255","reset":"Resets in 24 days","barPercent":1.58}}
     """
 
+    /// Script output after Mistral switched the allowances to percent only (19 Dec 2026): no amounts,
+    /// the "% used" line, and the bar (translateX(-99.794%) → 0.206, translateX(-95.6761%) → 4.3239).
+    static let mistralPercent = #"{"api":{"used":null,"limit":null,"percentText":"<1% used","reset":"Resets in 12 days","barPercent":0.20600000000000307},"vibeCode":{"used":null,"limit":null,"percentText":"4% used","reset":"Resets in 12 days","barPercent":4.323899999999995}}"#
+
+    /// Percent-only script output where the progress bar could not be read.
+    static let mistralPercentNoBar = #"{"api":{"used":null,"limit":null,"percentText":"<1% used","reset":"Resets in 12 days","barPercent":null},"vibeCode":{"used":null,"limit":null,"percentText":"4% used","reset":"Resets in 12 days","barPercent":null}}"#
+
+    /// `document.body.innerText` of the Subscription page, 19 Dec 2026: allowances in percent only,
+    /// with other € amounts (spending cap, plan price, taxes, total) elsewhere on the page.
+    static let mistralPageTextPercent = """
+    Subscription
+    INCLUDED MONTHLY ALLOWANCE
+    Included API usage
+    Included allowance for API usage, renewed every month.
+    <1% used
+    Resets in 12 days
+    Included Vibe usage
+    Included allowance for Vibe, renewed every month.
+    4% used
+    Resets in 12 days
+    SPENDING CAP
+    €0
+    PLAN
+    Pro
+    €14.99
+    Taxes
+    €3
+    Total
+    €17.99
+    """
+
+    /// `Allowance` as cached before the percent-only layout (non-optional used/limit, no percentText).
+    static let cachedAllowanceV1 = #"{"title":"Vibe & Studio","used":"€28.36","limit":"€255","usedValue":28.36,"limitValue":255,"resetText":"in 7 days","barPercent":11.12}"#
+
+    /// 19 Dec 2026, 12:00 in Paris: 12 days and 11 h before the 1 Jan reset.
+    static let decemberNow = date("2026-12-19T11:00:00Z")
+
     static func date(_ iso: String) -> Date {
         let formatter = ISO8601DateFormatter()
         return formatter.date(from: iso)!

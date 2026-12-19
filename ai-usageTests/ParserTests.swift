@@ -159,7 +159,7 @@ struct MistralTests {
     @Test func vibeStudioRename() throws {
         let usage = try MistralUsageParser.usage(fromJSON: Fixtures.mistralVibeStudio, now: Fixtures.now)
         let vibe = try #require(usage.vibeCode)
-        #expect(vibe.title == "Vibe & Studio")
+        #expect(vibe.title == "Vibe")
         #expect(vibe.used == "€28.40")
         #expect(vibe.limit == "€255")
         #expect(abs((vibe.percentUsed ?? 0) - 11.14) < 0.01)
@@ -190,6 +190,105 @@ struct MistralTests {
         #expect(vibe.used == "€28.36")
         #expect(vibe.limit == "€255")
         #expect(vibe.resetText == "in 7 days")
+    }
+
+    // MARK: Percent-only layout (19 Dec 2026)
+
+    @Test func percentOnlyScriptOutput() throws {
+        let usage = try MistralUsageParser.usage(fromJSON: Fixtures.mistralPercent, now: Fixtures.decemberNow)
+        let api = try #require(usage.api)
+        let vibe = try #require(usage.vibeCode)
+
+        #expect(api.used == nil && api.limit == nil)
+        #expect(api.percentText == "<1% used")
+        #expect(abs((api.percentUsed ?? 0) - 0.206) < 0.001)
+        #expect(api.resetText == "in 12 days")
+        #expect(AllowanceRow.figure(for: api) == "0.2%")
+
+        #expect(vibe.title == "Vibe")
+        #expect(vibe.percentText == "4% used")
+        #expect(abs((vibe.percentUsed ?? 0) - 4.32) < 0.01)
+        #expect(AllowanceRow.figure(for: vibe) == "4.3%")
+
+        // 1 Jan 2027 00:00 in Paris = 31 Dec 23:00 UTC.
+        #expect(api.resetsAt == Fixtures.date("2026-12-31T23:00:00Z"))
+        #expect(usage.missingNote == nil)
+    }
+
+    @Test func percentOnlyWithoutBar() throws {
+        let usage = try MistralUsageParser.usage(fromJSON: Fixtures.mistralPercentNoBar, now: Fixtures.decemberNow)
+        let api = try #require(usage.api)
+        let vibe = try #require(usage.vibeCode)
+        #expect(api.percentUsed == 0.5)
+        #expect(vibe.percentUsed == 4)
+        #expect(AllowanceRow.figure(for: api) == "<1%")
+        #expect(AllowanceRow.figure(for: vibe) == "4%")
+    }
+
+    @Test func barOnlyIsKept() throws {
+        let json = #"{"api":{"used":null,"limit":null,"reset":"Resets in 12 days","barPercent":37.4},"vibeCode":{"used":null,"limit":null,"reset":null,"barPercent":null}}"#
+        let usage = try MistralUsageParser.usage(fromJSON: json, now: Fixtures.decemberNow)
+        let api = try #require(usage.api)
+        #expect(api.percentUsed == 37.4)
+        #expect(AllowanceRow.figure(for: api) == "37%")
+        // Nothing to show at all: dropped.
+        #expect(usage.vibeCode == nil)
+        #expect(usage.missingNote == "Vibe allowance not found")
+    }
+
+    @Test func percentTextParsing() {
+        #expect(Allowance.percent(fromText: "4% used") == 4)
+        #expect(Allowance.percent(fromText: "<1% used") == 0.5)
+        #expect(Allowance.percent(fromText: "< 1 % used") == 0.5)
+        #expect(Allowance.percent(fromText: "12.5% used") == 12.5)
+        #expect(Allowance.percent(fromText: "100% used") == 100)
+        #expect(Allowance.percent(fromText: "used") == nil)
+
+        #expect(MistralUsageParser.isPercentUsed("<1% used"))
+        #expect(MistralUsageParser.isPercentUsed("4% used"))
+        #expect(MistralUsageParser.isPercentUsed("12.5 % Used"))
+        #expect(!MistralUsageParser.isPercentUsed("€0.1"))
+        #expect(!MistralUsageParser.isPercentUsed("4% used of your allowance"))
+    }
+
+    @Test func pageTextFallbackPercentOnly() throws {
+        let usage = MistralUsageParser.usage(fromPageText: Fixtures.mistralPageTextPercent, now: Fixtures.decemberNow)
+        let api = try #require(usage.api)
+        let vibe = try #require(usage.vibeCode)
+        #expect(api.percentText == "<1% used")
+        #expect(api.percentUsed == 0.5)
+        #expect(api.resetText == "in 12 days")
+        #expect(vibe.percentText == "4% used")
+        #expect(vibe.percentUsed == 4)
+        #expect(vibe.resetText == "in 12 days")
+    }
+
+    @Test func otherPageAmountsDoNotLeak() throws {
+        // Spending cap €0, plan €14.99, taxes €3 and total €17.99 sit below the allowances.
+        let pageAmounts: Set<String> = ["€0", "€14.99", "€3", "€17.99"]
+        let fromText = MistralUsageParser.usage(fromPageText: Fixtures.mistralPageTextPercent, now: Fixtures.decemberNow)
+        let fromJSON = try MistralUsageParser.usage(fromJSON: Fixtures.mistralPercent, now: Fixtures.decemberNow)
+        for allowance in fromText.allowances + fromJSON.allowances {
+            #expect(allowance.used == nil, "\(allowance.title)")
+            #expect(allowance.limit == nil, "\(allowance.title)")
+            #expect(!pageAmounts.contains(AllowanceRow.figure(for: allowance)))
+        }
+
+        // Even without "Resets in" lines, the text fallback stops collecting amounts after "% used".
+        let noReset = Fixtures.mistralPageTextPercent
+            .components(separatedBy: "\n").filter { !$0.contains("Resets in") }.joined(separator: "\n")
+        let vibe = try #require(MistralUsageParser.usage(fromPageText: noReset, now: Fixtures.decemberNow).vibeCode)
+        #expect(vibe.used == nil && vibe.limit == nil)
+        #expect(vibe.percentText == "4% used")
+    }
+
+    @Test func oldAllowanceCacheStillDecodes() throws {
+        let allowance = try JSONDecoder().decode(Allowance.self, from: Data(Fixtures.cachedAllowanceV1.utf8))
+        #expect(allowance.used == "€28.36")
+        #expect(allowance.limit == "€255")
+        #expect(allowance.percentText == nil)
+        #expect(abs((allowance.percentUsed ?? 0) - 11.12) < 0.01)
+        #expect(AllowanceRow.figure(for: allowance) == "€28.36 / €255")
     }
 
     @Test func nextMonthlyReset() {
